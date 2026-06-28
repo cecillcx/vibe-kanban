@@ -1,4 +1,8 @@
-use std::{path::Path, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use async_trait::async_trait;
 use derivative::Derivative;
@@ -11,10 +15,12 @@ use crate::{
     approvals::ExecutorApprovalService,
     command::{CmdOverrides, CommandBuildError, CommandBuilder, apply_overrides},
     env::ExecutionEnv,
+    executor_discovery::ExecutorDiscoveredOptions,
     executors::{
-        AppendPrompt, AvailabilityInfo, BaseCodingAgent, ExecutorError, SpawnedChild,
-        StandardCodingAgentExecutor, gemini::AcpAgentHarness,
+        AppendPrompt, AvailabilityInfo, BaseCodingAgent, ExecutorError, SlashCommandDescription,
+        SpawnedChild, StandardCodingAgentExecutor, gemini::AcpAgentHarness,
     },
+    logs::utils::patch,
     model_selector::PermissionPolicy,
     profile::ExecutorConfig,
 };
@@ -46,6 +52,77 @@ impl CodeBuddy {
         }
         builder = builder.extend_params(["--acp"]);
         apply_overrides(builder, &self.cmd)
+    }
+
+    /// Extract the `description:` field from a markdown frontmatter block.
+    fn extract_description(content: &str) -> Option<String> {
+        if !content.starts_with("---") {
+            return None;
+        }
+        let end = content[3..].find("---")?;
+        let frontmatter = &content[3..3 + end];
+        for line in frontmatter.lines() {
+            if let Some(rest) = line.trim().strip_prefix("description:") {
+                let desc = rest.trim();
+                if !desc.is_empty() {
+                    return Some(desc.to_string());
+                }
+            }
+        }
+        None
+    }
+
+    /// Scan a `<base>/commands` directory for `*.md` slash command definitions.
+    /// Returns a map of command name -> optional description.
+    fn scan_commands_dir(base: &Path, out: &mut BTreeMap<String, Option<String>>) {
+        let dir = base.join("commands");
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "md")
+                && let Some(name) = path.file_stem().and_then(|s| s.to_str())
+            {
+                let desc = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|c| Self::extract_description(&c));
+                out.entry(name.to_string()).or_insert(desc);
+            }
+        }
+    }
+
+    /// Discover CodeBuddy slash commands from the project-level `.codebuddy/commands`
+    /// directory (takes precedence) and the global `~/.codebuddy/commands` directory.
+    fn discover_slash_commands(
+        workdir: Option<&Path>,
+        repo_path: Option<&Path>,
+    ) -> Vec<SlashCommandDescription> {
+        let mut commands: BTreeMap<String, Option<String>> = BTreeMap::new();
+
+        // Global commands (~/.codebuddy/commands)
+        if let Some(home) = dirs::home_dir() {
+            Self::scan_commands_dir(&home.join(".codebuddy"), &mut commands);
+        }
+
+        // Project-level commands (<repo|workdir>/.codebuddy/commands) override globals
+        let project_roots: Vec<PathBuf> = [repo_path, workdir]
+            .into_iter()
+            .flatten()
+            .map(|p| p.to_path_buf())
+            .collect();
+        for root in project_roots {
+            let mut project: BTreeMap<String, Option<String>> = BTreeMap::new();
+            Self::scan_commands_dir(&root.join(".codebuddy"), &mut project);
+            for (name, desc) in project {
+                commands.insert(name, desc);
+            }
+        }
+
+        commands
+            .into_iter()
+            .map(|(name, description)| SlashCommandDescription { name, description })
+            .collect()
     }
 }
 
@@ -159,5 +236,23 @@ impl StandardCodingAgentExecutor for CodeBuddy {
                 PermissionPolicy::Supervised
             }),
         }
+    }
+
+    async fn discover_options(
+        &self,
+        workdir: Option<&std::path::Path>,
+        repo_path: Option<&std::path::Path>,
+    ) -> Result<futures::stream::BoxStream<'static, json_patch::Patch>, ExecutorError> {
+        let slash_commands = Self::discover_slash_commands(workdir, repo_path);
+        let options = ExecutorDiscoveredOptions {
+            slash_commands,
+            loading_models: false,
+            loading_agents: false,
+            loading_slash_commands: false,
+            ..Default::default()
+        };
+        Ok(Box::pin(futures::stream::once(async move {
+            patch::executor_discovered_options(options)
+        })))
     }
 }

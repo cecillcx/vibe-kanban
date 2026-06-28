@@ -497,6 +497,16 @@ impl ExecutorConfigs {
     pub async fn get_recommended_executor_profile(
         &self,
     ) -> Result<ExecutorProfileId, ProfileError> {
+        // Prefer CodeBuddy as the default recommendation whenever it is available,
+        // regardless of other agents' login/installation state.
+        let codebuddy_profile = ExecutorProfileId::new(BaseCodingAgent::CodeBuddy);
+        if let Some(codebuddy) = self.get_coding_agent(&codebuddy_profile)
+            && codebuddy.get_availability_info().is_available()
+        {
+            tracing::info!("Recommended executor: CODEBUDDY (preferred default)");
+            return Ok(codebuddy_profile);
+        }
+
         let mut agents_with_info: Vec<(BaseCodingAgent, AvailabilityInfo)> = Vec::new();
 
         for &base_agent in self.executors.keys() {

@@ -15,5 +15,8 @@
   "github": {
     "token": "",
     "default_pr_base": "main"
+  },
+  "executor_profile": {
+    "executor": "CODEBUDDY"
   }
 }

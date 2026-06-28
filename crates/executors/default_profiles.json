@@ -63,6 +63,18 @@
           "autonomy": "skip-permissions-unsafe"
         }
       }
+    },
+    "CODEBUDDY": {
+      "DEFAULT": {
+        "CODEBUDDY": {
+          "yolo": true
+        }
+      },
+      "APPROVALS": {
+        "CODEBUDDY": {
+          "yolo": false
+        }
+      }
     }
   }
 }

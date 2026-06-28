@@ -58,3 +58,10 @@ aws-lc-rs = "=1.16.0"
 debug = 1
 split-debuginfo = "packed"
 strip = true
+
+# Vendored fork of agent-client-protocol-schema that adds a catch-all `Unknown`
+# variant to `SessionUpdate`, so vendor-specific ACP extension messages (e.g.
+# CodeBuddy's usage_update / session_info_update / config_option_update) are
+# accepted and ignored instead of failing the whole notification decode.
+[patch.crates-io]
+agent-client-protocol-schema = { path = "vendor/agent-client-protocol-schema" }

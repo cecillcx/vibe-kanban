@@ -94,7 +94,16 @@ pub fn router() -> Router<DeploymentImpl> {
 async fn auth_methods(
     State(deployment): State<DeploymentImpl>,
 ) -> Result<ResponseJson<ApiResponse<AuthMethodsResponse>>, ApiError> {
-    let client = deployment.remote_client()?;
+    // In local self-hosted mode the remote client is not configured. Instead of
+    // surfacing a "Remote client not configured" error on the sign-in page, report
+    // that no auth methods are available so the UI lets the user continue without
+    // signing in.
+    let Ok(client) = deployment.remote_client() else {
+        return Ok(ResponseJson(ApiResponse::success(AuthMethodsResponse {
+            local_auth_enabled: false,
+            oauth_providers: Vec::new(),
+        })));
+    };
     let methods = client.auth_methods().await?;
     Ok(ResponseJson(ApiResponse::success(methods)))
 }
